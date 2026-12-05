@@ -230,21 +230,22 @@ pub enum PdsMeta<'data> {
 impl PdsMeta<'_> {
     pub(crate) fn melt(&self) -> Result<MeltedBuffer, LibError> {
         match self {
-            PdsMeta::Eu4(entry) => {
+            PdsMeta::Eu4(zip) => {
+                let meta = zip.meta()?;
+                let is_text = meta.encoding().is_text();
                 let options = eu4save::MeltOptions::new()
                     .verbatim(true)
                     .on_failed_resolve(eu4save::FailedResolveStrategy::Stringify);
-                let resolver = eu4_tokens_resolver();
-                let mut output = Cursor::new(Vec::new());
-                let doc = entry.melt(options, resolver, &mut output)?;
-                if entry.encoding().is_text() {
+                let mut body = Vec::new();
+                let doc = meta.melt(options, eu4_tokens_resolver(), &mut body)?;
+                if is_text {
                     Ok(MeltedBuffer::Text {
                         header: Vec::new(),
-                        body: output.into_inner(),
+                        body,
                     })
                 } else {
                     Ok(MeltedBuffer::Binary {
-                        body: output.into_inner(),
+                        body,
                         unknown_tokens: !doc.unknown_tokens().is_empty(),
                     })
                 }
@@ -333,8 +334,8 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// Reads an uncompressed save written by the game, which CI downloads
-    /// from the pdx.tools CDN into `assets/saves`.
+    /// Reads a save written by the game, which CI downloads from the
+    /// pdx.tools CDN into `assets/saves`.
     fn fixture(game: &str, name: &str) -> Vec<u8> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
@@ -359,20 +360,57 @@ mod tests {
         }
     }
 
-    /// A melted save starts with its melted metadata, so the metadata must be
-    /// a strict prefix of the melted save: the header and metadata sections
-    /// without any of the gamestate.
-    fn assert_meta_excludes_gamestate(file: PdsFile, input: &[u8]) {
+    fn melt_meta_and_save(file: PdsFile, input: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let meta = file.meta().expect("save to have metadata").melt().unwrap();
-        let meta = into_bytes(meta, input);
-        let save = into_bytes(file.melt_file().unwrap(), input);
+        let save = file.melt_file().unwrap();
+        (into_bytes(meta, input), into_bytes(save, input))
+    }
+
+    /// A melted save starts with its melted metadata, followed by the
+    /// gamestate, which is far larger. So the metadata must be a prefix of the
+    /// melted save and less than half its size.
+    fn assert_meta_prefix(meta: &[u8], save: &[u8]) {
         assert!(
-            meta.len() < save.len(),
-            "metadata ({} bytes) is not smaller than the save ({} bytes)",
+            meta.len() < save.len() / 2,
+            "metadata ({} bytes) is not a fraction of the save ({} bytes)",
             meta.len(),
             save.len()
         );
-        assert!(save.starts_with(&meta), "save does not start with metadata");
+        assert!(save.starts_with(meta), "save does not start with metadata");
+    }
+
+    fn assert_meta_excludes_gamestate(file: PdsFile, input: &[u8]) {
+        let (meta, save) = melt_meta_and_save(file, input);
+        assert_meta_prefix(&meta, &save);
+    }
+
+    /// Each entry of an EU4 zip ends with its own checksum, but a melted save
+    /// keeps only the last entry's, so the metadata is compared without its
+    /// checksum line and the line break before it.
+    fn assert_eu4_meta_excludes_gamestate(file: PdsFile, input: &[u8]) {
+        let (meta, save) = melt_meta_and_save(file, input);
+        let trimmed = meta.strip_suffix(b"\n").unwrap_or(&meta);
+        let meta = match trimmed.iter().rposition(|&b| b == b'\n') {
+            Some(i) if trimmed[i + 1..].starts_with(b"checksum=") => &meta[..i],
+            _ => &meta[..],
+        };
+        assert_meta_prefix(meta, &save);
+    }
+
+    #[test]
+    fn eu4_binary_zip_meta() {
+        let data = fixture("eu4", "kandy2.bin.eu4");
+        let file = eu4save::Eu4File::from_slice(data.as_slice()).unwrap();
+        assert_eq!(file.encoding(), eu4save::Encoding::BinaryZip);
+        assert_eu4_meta_excludes_gamestate(PdsFile::Eu4(file), &data);
+    }
+
+    #[test]
+    fn eu4_text_zip_meta() {
+        let data = fixture("eu4", "eng.txt.compressed.eu4");
+        let file = eu4save::Eu4File::from_slice(data.as_slice()).unwrap();
+        assert_eq!(file.encoding(), eu4save::Encoding::TextZip);
+        assert_eu4_meta_excludes_gamestate(PdsFile::Eu4(file), &data);
     }
 
     #[test]

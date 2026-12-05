@@ -80,6 +80,8 @@ jobs:
       if: matrix.os == 'windows-latest'
       working-directory: ./target
       run: |
+        # Fail the step when any command fails, not only the last one
+        $PSNativeCommandUseErrorActionPreference = $true
         cp ..\sample.cpp .
         cp .\release\rakaly* .
 

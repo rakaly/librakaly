@@ -1,3 +1,7 @@
+## v0.12.13 - 2026-12-05
+
+- Fix extracting metadata from uncompressed CK3, Imperator, Vic3, and EU5 saves returning the entire save instead of only the metadata (a regression since v0.11.18)
+
 ## v0.12.12 - 2026-12-04
 
 - Melting is about 2x faster: EU5 1.4 saves melt in 1.04 s instead of 2.17 s, and EU4 saves in 146 ms instead of 268 ms

@@ -1,3 +1,10 @@
+## v0.12.12 - 2026-12-04
+
+- Melting is about 2x faster: EU5 1.4 saves melt in 1.04 s instead of 2.17 s, and EU4 saves in 146 ms instead of 268 ms
+- Fix melted EU5 saves that couldn't be parsed when they contained quoted keys, such as mod names with spaces (`Brandenburg Country Pack="1.1"`)
+- Fix melted binary EU4 saves missing a line break between zip entries (`is_random_new_world=yesplayers_countries={`)
+- Some truncated binary saves are now reported as errors instead of being melted as if complete
+
 ## v0.12.11 - 2026-11-21
 
 - Update to support HOI4 1.20 saves

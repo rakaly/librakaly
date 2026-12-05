@@ -1,3 +1,9 @@
+## v0.12.14 - 2026-12-05
+
+- Fix extracting metadata from compressed EU4 saves returning the entire save
+- Fix a memory leak when extracting metadata: free it with the new `rakaly_free_meta`
+- Melted compressed text EU4 saves now have one checksum and no merged lines, like uncompressed saves
+
 ## v0.12.13 - 2026-12-05
 
 - Fix extracting metadata from uncompressed CK3, Imperator, Vic3, and EU5 saves returning the entire save instead of only the metadata (a regression since v0.11.18)

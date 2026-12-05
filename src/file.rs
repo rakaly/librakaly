@@ -12,6 +12,7 @@ use crate::{
 use eu4save::file::{Eu4SliceFile, Eu4Zip};
 use eu5save::{JominiFileKind, SaveDataKind};
 use hoi4save::file::Hoi4SliceFile;
+use jomini::envelope::{JominiFile, ReaderAt, SaveMetadataKind, SaveReader};
 
 pub enum PdsFileResult<'a> {
     Ok(PdsFile<'a>),
@@ -180,9 +181,9 @@ impl PdsFile<'_> {
 
             PdsFile::Eu5(file) => match file.kind() {
                 JominiFileKind::Uncompressed(SaveDataKind::Text(_)) => Ok(MeltedBuffer::Verbatim),
-                JominiFileKind::Uncompressed(SaveDataKind::Binary(_)) => Err(
-                    LibError::UnsupportedOperation(String::from("melting uncompressed eu5 binary")),
-                ),
+                JominiFileKind::Uncompressed(SaveDataKind::Binary(_)) => {
+                    Err(eu5_uncompressed_binary_unsupported())
+                }
                 JominiFileKind::Zip(zip) => {
                     let options = eu5save::MeltOptions::new()
                         .verbatim(true)
@@ -248,162 +249,161 @@ impl PdsMeta<'_> {
                     })
                 }
             }
-            PdsMeta::Ck3(file) => match file.kind() {
-                JominiFileKind::Uncompressed(SaveDataKind::Text(_)) => Ok(MeltedBuffer::Verbatim),
-                JominiFileKind::Uncompressed(SaveDataKind::Binary(binary)) => {
-                    let options = ck3save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(ck3save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let doc = ck3save::Ck3Melt::melt(
-                        &mut &*binary,
-                        options,
-                        ck3_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    Ok(MeltedBuffer::Binary {
-                        body: output.into_inner(),
-                        unknown_tokens: !doc.unknown_tokens().is_empty(),
-                    })
+            PdsMeta::Ck3(file) => melt_meta(file, |meta, output| {
+                let options = ck3save::MeltOptions::new()
+                    .verbatim(true)
+                    .on_failed_resolve(ck3save::FailedResolveStrategy::Stringify);
+                let doc = ck3save::Ck3Melt::melt(meta, options, ck3_tokens_resolver(), output)?;
+                Ok(!doc.unknown_tokens().is_empty())
+            }),
+            PdsMeta::Imperator(file) => melt_meta(file, |meta, output| {
+                let options = imperator_save::MeltOptions::new()
+                    .verbatim(true)
+                    .on_failed_resolve(imperator_save::FailedResolveStrategy::Stringify);
+                let doc = imperator_save::ImperatorMelt::melt(
+                    meta,
+                    options,
+                    imperator_tokens_resolver(),
+                    output,
+                )?;
+                Ok(!doc.unknown_tokens().is_empty())
+            }),
+            PdsMeta::Vic3(file) => melt_meta(file, |meta, output| {
+                let options = vic3save::MeltOptions::new()
+                    .verbatim(true)
+                    .on_failed_resolve(vic3save::FailedResolveStrategy::Stringify);
+                let doc = vic3save::Vic3Melt::melt(meta, options, vic3_tokens_resolver(), output)?;
+                Ok(!doc.unknown_tokens().is_empty())
+            }),
+            PdsMeta::Eu5(file) => {
+                if matches!(
+                    file.kind(),
+                    JominiFileKind::Uncompressed(SaveDataKind::Binary(_))
+                ) {
+                    return Err(eu5_uncompressed_binary_unsupported());
                 }
-                JominiFileKind::Zip(zip) => {
-                    let options = ck3save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(ck3save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let mut meta = zip.meta()?;
-                    let doc = ck3save::Ck3Melt::melt(
-                        &mut meta,
-                        options,
-                        ck3_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    if file.header().kind().is_text() {
-                        Ok(MeltedBuffer::Text {
-                            header: Vec::new(),
-                            body: output.into_inner(),
-                        })
-                    } else {
-                        Ok(MeltedBuffer::Binary {
-                            body: output.into_inner(),
-                            unknown_tokens: !doc.unknown_tokens().is_empty(),
-                        })
-                    }
-                }
-            },
-            PdsMeta::Imperator(file) => match file.kind() {
-                JominiFileKind::Uncompressed(SaveDataKind::Text(_)) => Ok(MeltedBuffer::Verbatim),
-                JominiFileKind::Uncompressed(SaveDataKind::Binary(binary)) => {
-                    let options = imperator_save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(imperator_save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let doc = imperator_save::ImperatorMelt::melt(
-                        &mut &*binary,
-                        options,
-                        imperator_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    Ok(MeltedBuffer::Binary {
-                        body: output.into_inner(),
-                        unknown_tokens: !doc.unknown_tokens().is_empty(),
-                    })
-                }
-                JominiFileKind::Zip(zip) => {
-                    let options = imperator_save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(imperator_save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let mut meta = zip.meta()?;
-                    let doc = imperator_save::ImperatorMelt::melt(
-                        &mut meta,
-                        options,
-                        imperator_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    if file.header().kind().is_text() {
-                        Ok(MeltedBuffer::Text {
-                            header: Vec::new(),
-                            body: output.into_inner(),
-                        })
-                    } else {
-                        Ok(MeltedBuffer::Binary {
-                            body: output.into_inner(),
-                            unknown_tokens: !doc.unknown_tokens().is_empty(),
-                        })
-                    }
-                }
-            },
 
-            PdsMeta::Vic3(file) => match file.kind() {
-                JominiFileKind::Uncompressed(SaveDataKind::Text(_)) => Ok(MeltedBuffer::Verbatim),
-                JominiFileKind::Uncompressed(SaveDataKind::Binary(binary)) => {
-                    let options = vic3save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(vic3save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let doc = vic3save::Vic3Melt::melt(
-                        &mut &*binary,
-                        options,
-                        vic3_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    Ok(MeltedBuffer::Binary {
-                        body: output.into_inner(),
-                        unknown_tokens: !doc.unknown_tokens().is_empty(),
-                    })
-                }
-                JominiFileKind::Zip(zip) => {
-                    let options = vic3save::MeltOptions::new()
-                        .verbatim(true)
-                        .on_failed_resolve(vic3save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let mut meta = zip.meta()?;
-                    let doc = vic3save::Vic3Melt::melt(
-                        &mut meta,
-                        options,
-                        vic3_tokens_resolver(),
-                        &mut output,
-                    )?;
-                    if file.header().kind().is_text() {
-                        Ok(MeltedBuffer::Text {
-                            header: Vec::new(),
-                            body: output.into_inner(),
-                        })
-                    } else {
-                        Ok(MeltedBuffer::Binary {
-                            body: output.into_inner(),
-                            unknown_tokens: !doc.unknown_tokens().is_empty(),
-                        })
-                    }
-                }
-            },
-            PdsMeta::Eu5(file) => match file.kind() {
-                JominiFileKind::Uncompressed(SaveDataKind::Text(_)) => Ok(MeltedBuffer::Verbatim),
-                JominiFileKind::Uncompressed(SaveDataKind::Binary(_)) => Err(
-                    LibError::UnsupportedOperation(String::from("melting uncompressed eu5 binary")),
-                ),
-                JominiFileKind::Zip(zip) => {
+                melt_meta(file, |meta, output| {
                     let options = eu5save::MeltOptions::new()
                         .verbatim(true)
                         .on_failed_resolve(eu5save::FailedResolveStrategy::Stringify);
-                    let mut output = Cursor::new(Vec::new());
-                    let mut meta = zip.meta()?;
-                    let resolver = eu5save::SaveResolver::create(zip, eu5_tokens_resolver())?;
-                    let doc = eu5save::Eu5Melt::melt(&mut meta, options, resolver, &mut output)?;
-                    if file.header().kind().is_text() {
-                        Ok(MeltedBuffer::Text {
-                            header: Vec::new(),
-                            body: output.into_inner(),
-                        })
-                    } else {
-                        Ok(MeltedBuffer::Binary {
-                            body: output.into_inner(),
-                            unknown_tokens: !doc.unknown_tokens().is_empty(),
-                        })
-                    }
-                }
-            },
+                    let resolver = eu5save::SaveResolver::from_file(file, eu5_tokens_resolver())?;
+                    let doc = eu5save::Eu5Melt::melt(meta, options, resolver, output)?;
+                    Ok(!doc.unknown_tokens().is_empty())
+                })
+            }
         }
+    }
+}
+
+/// Melts the metadata section of a save, whether it sits between the header
+/// and gamestate of an uncompressed save or is stored in the zip.
+///
+/// `melt` writes the melted metadata to the given buffer and returns whether
+/// it encountered unknown tokens.
+fn melt_meta<R: ReaderAt>(
+    file: &JominiFile<R>,
+    melt: impl FnOnce(&mut SaveMetadataKind<SaveReader<&R>>, &mut Vec<u8>) -> Result<bool, LibError>,
+) -> Result<MeltedBuffer, LibError> {
+    let mut meta = file.meta()?;
+    let mut body = Vec::new();
+    let unknown_tokens = melt(&mut meta, &mut body)?;
+
+    // The melted output starts with its own save header
+    Ok(match meta {
+        SaveMetadataKind::Text(_) => MeltedBuffer::Text {
+            header: Vec::new(),
+            body,
+        },
+        SaveMetadataKind::Binary(_) => MeltedBuffer::Binary {
+            body,
+            unknown_tokens,
+        },
+    })
+}
+
+/// Uncompressed binary EU5 saves lack the string lookup table that melting
+/// requires.
+fn eu5_uncompressed_binary_unsupported() -> LibError {
+    LibError::UnsupportedOperation(String::from("melting uncompressed eu5 binary"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Reads an uncompressed save written by the game, which CI downloads
+    /// from the pdx.tools CDN into `assets/saves`.
+    fn fixture(game: &str, name: &str) -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("saves")
+            .join(name);
+        std::fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "unable to read {}: {}\ndownload it from https://cdn-dev.pdx.tools/{}-saves/{}",
+                path.display(),
+                e,
+                game,
+                name
+            )
+        })
+    }
+
+    fn into_bytes(melt: MeltedBuffer, input: &[u8]) -> Vec<u8> {
+        match melt {
+            MeltedBuffer::Verbatim => input.to_vec(),
+            MeltedBuffer::Text { header, body } => [header, body].concat(),
+            MeltedBuffer::Binary { body, .. } => body,
+        }
+    }
+
+    /// A melted save starts with its melted metadata, so the metadata must be
+    /// a strict prefix of the melted save: the header and metadata sections
+    /// without any of the gamestate.
+    fn assert_meta_excludes_gamestate(file: PdsFile, input: &[u8]) {
+        let meta = file.meta().expect("save to have metadata").melt().unwrap();
+        let meta = into_bytes(meta, input);
+        let save = into_bytes(file.melt_file().unwrap(), input);
+        assert!(
+            meta.len() < save.len(),
+            "metadata ({} bytes) is not smaller than the save ({} bytes)",
+            meta.len(),
+            save.len()
+        );
+        assert!(save.starts_with(&meta), "save does not start with metadata");
+    }
+
+    #[test]
+    fn ck3_uncompressed_binary_meta() {
+        let data = fixture("ck3", "autosave.ck3");
+        let file = ck3save::Ck3File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_binary());
+        assert_meta_excludes_gamestate(PdsFile::Ck3(file), &data);
+    }
+
+    #[test]
+    fn imperator_uncompressed_text_meta() {
+        let data = fixture("imperator", "debug-save.rome");
+        let file = imperator_save::ImperatorFile::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Imperator(file), &data);
+    }
+
+    #[test]
+    fn vic3_uncompressed_text_meta() {
+        let data = fixture("vic3", "chile-debug.v3");
+        let file = vic3save::Vic3File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Vic3(file), &data);
+    }
+
+    #[test]
+    fn eu5_uncompressed_text_meta() {
+        let data = fixture("eu5", "debug-1.0.eu5");
+        let file = eu5save::Eu5File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Eu5(file), &data);
     }
 }

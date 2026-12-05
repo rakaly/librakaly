@@ -69,6 +69,7 @@ public:
     }
 
     MeltedBufferResult *melt_result = rakaly_file_meta_melt(meta);
+    rakaly_free_meta(meta);
     unwrapError(rakaly_melt_error(melt_result));
     return std::make_optional(rakaly_melt_value(melt_result));
   }

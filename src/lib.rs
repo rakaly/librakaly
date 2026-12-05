@@ -249,9 +249,13 @@ pub unsafe extern "C" fn rakaly_file_value(
 /// Returns a pointer to data that can decode a save's metadata. If a save does
 /// not have easily extractable metadata, then a null pointer is returned.
 ///
+/// Free the returned pointer with `rakaly_free_meta`.
+///
 /// # Safety
 ///
 /// - Must pass in a valid pointer to a `PdsFile`
+/// - The save data is assumed to exist for the duration while the result of
+///   this function lives
 #[no_mangle]
 pub unsafe extern "C" fn rakaly_file_meta(ptr: *const PdsFile<'static>) -> *mut PdsMeta<'static> {
     if ptr.is_null() {
@@ -262,6 +266,18 @@ pub unsafe extern "C" fn rakaly_file_meta(ptr: *const PdsFile<'static>) -> *mut 
         .meta()
         .map(|x| Box::into_raw(Box::new(x)))
         .unwrap_or(std::ptr::null_mut())
+}
+
+/// Destroys a `PdsMeta`
+///
+/// # Safety
+///
+/// Must pass in a valid pointer to a `PdsMeta`
+#[no_mangle]
+pub unsafe extern "C" fn rakaly_free_meta(res: *mut PdsMeta) {
+    if !res.is_null() {
+        drop(Box::from_raw(res));
+    }
 }
 
 /// Return the result of converting the metadata of a save to plaintext

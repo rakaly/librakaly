@@ -37,11 +37,9 @@ jobs:
       uses: actions/cache@v6
       with:
         path: assets/saves
-        key: assets/saves-v3
+        key: assets/saves-v4
     - name: Build
       run: cargo build --all --verbose --release
-    - name: Test
-      run: cargo test --all --release
     - name: create save assets directory
       shell: bash
       run: mkdir -p assets/saves
@@ -53,7 +51,13 @@ jobs:
         [ -f observer1.5.rome ] || curl -fsSLO https://cdn-dev.pdx.tools/imperator-saves/observer1.5.rome
         [ -f 1.10-ironman.hoi4 ] || curl -fsSLO https://cdn-dev.pdx.tools/hoi4-saves/1.10-ironman.hoi4
         [ -f SP_MLO_1617_04_01_166d38a1-bffb-4182-9e37-9540b0c2ac4f.eu5 ] || curl -fsSLO https://cdn-dev.pdx.tools/eu5-saves/SP_MLO_1617_04_01_166d38a1-bffb-4182-9e37-9540b0c2ac4f.eu5
+        [ -f autosave.ck3 ] || curl -fsSLO https://cdn-dev.pdx.tools/ck3-saves/autosave.ck3
+        [ -f debug-save.rome ] || curl -fsSLO https://cdn-dev.pdx.tools/imperator-saves/debug-save.rome
+        [ -f chile-debug.v3 ] || curl -fsSLO https://cdn-dev.pdx.tools/vic3-saves/chile-debug.v3
+        [ -f debug-1.0.eu5 ] || curl -fsSLO https://cdn-dev.pdx.tools/eu5-saves/debug-1.0.eu5
       working-directory: ./assets/saves
+    - name: Test
+      run: cargo test --all --release
     - name: Run verifier
       if: matrix.os == 'ubuntu-22.04'
       working-directory: ./target

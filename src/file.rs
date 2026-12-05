@@ -331,104 +331,79 @@ fn eu5_uncompressed_binary_unsupported() -> LibError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
-    const META_VALUE: i32 = 11111;
-    const GAMESTATE_VALUE: i32 = 22222;
-
-    const EQUALS: u16 = 0x0001;
-    const OPEN: u16 = 0x0003;
-    const CLOSE: u16 = 0x0004;
-    const I32: u16 = 0x000c;
-
-    /// Assembles an uncompressed save of the given header kind
-    fn uncompressed_save(kind: &str, meta: &[u8], gamestate: &[u8]) -> Vec<u8> {
-        let mut data = format!("SAV01{kind}00000000{:08x}\n", meta.len()).into_bytes();
-        data.extend_from_slice(meta);
-        data.extend_from_slice(gamestate);
-        data
+    /// Reads an uncompressed save written by the game, which CI downloads
+    /// from the pdx.tools CDN into `assets/saves`.
+    fn fixture(game: &str, name: &str) -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("saves")
+            .join(name);
+        std::fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "unable to read {}: {}\ndownload it from https://cdn-dev.pdx.tools/{}-saves/{}",
+                path.display(),
+                e,
+                game,
+                name
+            )
+        })
     }
 
-    fn binary_tokens(tokens: &[u16]) -> Vec<u8> {
-        tokens.iter().flat_map(|x| x.to_le_bytes()).collect()
-    }
-
-    /// Binary `key=value`, where key is a token unlikely to resolve
-    fn binary_field(key: u16, value: i32) -> Vec<u8> {
-        let mut data = binary_tokens(&[key, EQUALS, I32]);
-        data.extend_from_slice(&value.to_le_bytes());
-        data
-    }
-
-    fn text_save() -> Vec<u8> {
-        uncompressed_save(
-            "00",
-            format!("metadata={{ value={META_VALUE} }}\n").as_bytes(),
-            format!("gamestate_field={GAMESTATE_VALUE}\n").as_bytes(),
-        )
-    }
-
-    /// Binary metadata takes the shape `metadata = { version = 6 value = x }`
-    /// as CK3 detects its binary format from the version.
-    fn binary_save() -> Vec<u8> {
-        let meta = [
-            binary_tokens(&[0x7ff0, EQUALS, OPEN]),
-            binary_field(0x7ff1, 6),
-            binary_field(0x7ff2, META_VALUE),
-            binary_tokens(&[CLOSE]),
-        ]
-        .concat();
-        uncompressed_save("01", &meta, &binary_field(0x7ff3, GAMESTATE_VALUE))
-    }
-
-    fn melted_meta(meta: PdsMeta) -> String {
-        let body = match meta.melt().unwrap() {
+    fn into_bytes(melt: MeltedBuffer, input: &[u8]) -> Vec<u8> {
+        match melt {
+            MeltedBuffer::Verbatim => input.to_vec(),
             MeltedBuffer::Text { header, body } => [header, body].concat(),
             MeltedBuffer::Binary { body, .. } => body,
-            MeltedBuffer::Verbatim => panic!("expected melted metadata, got verbatim"),
-        };
-        String::from_utf8(body).unwrap()
+        }
     }
 
-    fn assert_only_meta(melted: &str) {
-        assert!(melted.starts_with("SAV"), "missing header: {}", melted);
+    /// A melted save starts with its melted metadata, so the metadata must be
+    /// a strict prefix of the melted save: the header and metadata sections
+    /// without any of the gamestate.
+    fn assert_meta_excludes_gamestate(file: PdsFile, input: &[u8]) {
+        let meta = file.meta().expect("save to have metadata").melt().unwrap();
+        let meta = into_bytes(meta, input);
+        let save = into_bytes(file.melt_file().unwrap(), input);
         assert!(
-            melted.contains(&META_VALUE.to_string()),
-            "missing metadata: {}",
-            melted
+            meta.len() < save.len(),
+            "metadata ({} bytes) is not smaller than the save ({} bytes)",
+            meta.len(),
+            save.len()
         );
-        assert!(
-            !melted.contains(&GAMESTATE_VALUE.to_string()),
-            "includes gamestate: {}",
-            melted
-        );
+        assert!(save.starts_with(&meta), "save does not start with metadata");
     }
 
     #[test]
-    fn uncompressed_text_meta_excludes_gamestate() {
-        let data = text_save();
-        let file = || JominiFile::from_slice(data.as_slice()).unwrap();
-        assert_only_meta(&melted_meta(PdsMeta::Ck3(file())));
-        assert_only_meta(&melted_meta(PdsMeta::Imperator(file())));
-        assert_only_meta(&melted_meta(PdsMeta::Vic3(file())));
-        assert_only_meta(&melted_meta(PdsMeta::Eu5(file())));
+    fn ck3_uncompressed_binary_meta() {
+        let data = fixture("ck3", "autosave.ck3");
+        let file = ck3save::Ck3File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_binary());
+        assert_meta_excludes_gamestate(PdsFile::Ck3(file), &data);
     }
 
     #[test]
-    fn uncompressed_binary_meta_excludes_gamestate() {
-        let data = binary_save();
-        let file = || JominiFile::from_slice(data.as_slice()).unwrap();
-        assert_only_meta(&melted_meta(PdsMeta::Ck3(file())));
-        assert_only_meta(&melted_meta(PdsMeta::Imperator(file())));
-        assert_only_meta(&melted_meta(PdsMeta::Vic3(file())));
+    fn imperator_uncompressed_text_meta() {
+        let data = fixture("imperator", "debug-save.rome");
+        let file = imperator_save::ImperatorFile::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Imperator(file), &data);
     }
 
     #[test]
-    fn uncompressed_binary_eu5_meta_is_unsupported() {
-        let data = binary_save();
-        let file = JominiFile::from_slice(data.as_slice()).unwrap();
-        assert!(matches!(
-            PdsMeta::Eu5(file).melt(),
-            Err(LibError::UnsupportedOperation(_))
-        ));
+    fn vic3_uncompressed_text_meta() {
+        let data = fixture("vic3", "chile-debug.v3");
+        let file = vic3save::Vic3File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Vic3(file), &data);
+    }
+
+    #[test]
+    fn eu5_uncompressed_text_meta() {
+        let data = fixture("eu5", "debug-1.0.eu5");
+        let file = eu5save::Eu5File::from_slice(data.as_slice()).unwrap();
+        assert!(file.header().kind().is_text());
+        assert_meta_excludes_gamestate(PdsFile::Eu5(file), &data);
     }
 }

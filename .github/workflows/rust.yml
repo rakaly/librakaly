@@ -40,6 +40,8 @@ jobs:
         key: assets/saves-v3
     - name: Build
       run: cargo build --all --verbose --release
+    - name: Test
+      run: cargo test --all --release
     - name: create save assets directory
       shell: bash
       run: mkdir -p assets/saves

@@ -1,3 +1,7 @@
+## v0.12.15 - 2026-12-07
+
+- Fix melted EU5 saves that couldn't be parsed when they contained unquoted Pascal_Snake_Case values with spaces, such as custom character names (`Custom_Name=Rafael the first`)
+
 ## v0.12.14 - 2026-12-05
 
 - Fix extracting metadata from compressed EU4 saves returning the entire save
